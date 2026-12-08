@@ -1,0 +1,59 @@
+name: Elastic 7232 fork preflight
+
+on:
+  push:
+    branches: [ci/elastic-7232-review-preflight]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.repository == 'rksharma-owg/detection-rules'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CONTRIBUTION_SHA: c3c197d173387ce36bb56482d36c9d42bdc72f41
+      BASE_SHA: e392f0a59cbaa589478fc07d19678ba6e6871203
+    steps:
+      - name: Check out contribution
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: c3c197d173387ce36bb56482d36c9d42bdc72f41
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify contribution and upstream merge tree
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$CONTRIBUTION_SHA"
+          git fetch --no-tags https://github.com/elastic/detection-rules.git refs/heads/main
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA"
+          git update-ref refs/remotes/origin/main "$BASE_SHA"
+          test "$(git merge-tree --write-tree "$BASE_SHA" "$CONTRIBUTION_SHA")" = "$(git rev-parse 'HEAD^{tree}')"
+          printf 'Contribution %s\nUpstream base %s\n' "$CONTRIBUTION_SHA" "$BASE_SHA"
+          git diff --check "$BASE_SHA" "$CONTRIBUTION_SHA"
+          git diff --name-only "$BASE_SHA" "$CONTRIBUTION_SHA"
+          test -z "$(git diff --name-only "$BASE_SHA" "$CONTRIBUTION_SHA" -- docs/)"
+      - name: Set up Python 3.14
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
+        with:
+          python-version: '3.14'
+      - name: Install dependencies
+        run: |
+          uname -sm
+          python --version
+          python -m pip install --upgrade pip
+          pip cache purge
+          pip install .[dev]
+          pip install lib/kibana
+          pip install lib/kql
+      - name: Unit tests and rule schema validation
+        run: GITHUB_EVENT_NAME=pull_request python -m detection_rules test
+      - name: Build release package
+        run: python -m detection_rules dev build-release
+      - name: Supplemental lint, formatting, typing, and license checks
+        run: |
+          ruff check --exit-non-zero-on-fix
+          ruff format --check
+          pyright
+          python -m detection_rules dev license-check
